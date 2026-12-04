@@ -1014,7 +1014,7 @@ void loop() {
   }
 
   if (sleepMode) {
-    updateClock(millis());
+    updateClock(now);
     return;
   }
 
@@ -1037,7 +1037,7 @@ void loop() {
     joystickWasPressed = pressed;
   }
 
-  updateClock(millis());
+  updateClock(now);
 
   if (background == 4 && now - lastDistanceRead >= distanceInterval) {
     lastDistanceRead = now;

@@ -1,9 +1,6 @@
-
 #include <Adafruit_GFX.h>
-#include <Adafruit_SSD1351.h>
+#include <Adafruit_ILI9341.h>
 #include <SPI.h>
-#include <Wire.h>
-#include <Modulino.h>
 
 // ==================================================
 // PINS
@@ -16,28 +13,52 @@
 #define MOSI_PIN 23
 #define CS_PIN 5
 #define DC_PIN 15
-#define RST_PIN 4
 
 #define BUTTON_SLEEP 32  // Enda fysiska knappen: vila/väckning
-#define JOYSTICK_SDA 21
-#define JOYSTICK_SCL 22
+#define JOYSTICK_X 36
+#define JOYSTICK_Y 39
+#define JOYSTICK_SELECT 27
 
 #define TRIG_PIN 14
 #define ECHO_PIN 34
 
 #define BUZZER_PIN 13
 
-ModulinoJoystick joystick;
-
-bool joystickReady = false;
+int joystickCenterX = 0;
+int joystickCenterY = 0;
 bool joystickWasPressed = false;
 int lastJoystickDirection = 0;
 const int JOYSTICK_THRESHOLD = 45;
 
-Adafruit_SSD1351 display(
-  SCREEN_WIDTH, SCREEN_HEIGHT, &SPI,
-  CS_PIN, DC_PIN, RST_PIN
-);
+GFXcanvas16 display(SCREEN_WIDTH, SCREEN_HEIGHT);
+Adafruit_ILI9341 lcd(&SPI, DC_PIN, CS_PIN);
+
+// Send completed regions from the 128x96 drawing surface at 2x scale.
+void presentRegion(int x, int y, int width, int height) {
+  constexpr int scale = 2;
+  const int left = (lcd.width() - SCREEN_WIDTH * scale) / 2;
+  const int top = (lcd.height() - SCREEN_HEIGHT * scale) / 2;
+  uint16_t scanline[SCREEN_WIDTH * scale];
+  const uint16_t *pixels = display.getBuffer();
+
+  lcd.startWrite();
+  lcd.setAddrWindow(left + x * scale, top + y * scale,
+                    width * scale, height * scale);
+  for (int row = y; row < y + height; ++row) {
+    const uint16_t *source = pixels + row * SCREEN_WIDTH + x;
+    for (int column = 0; column < width; ++column) {
+      scanline[2 * column] = source[column];
+      scanline[2 * column + 1] = source[column];
+    }
+    lcd.writePixels(scanline, width * scale);
+    lcd.writePixels(scanline, width * scale);
+  }
+  lcd.endWrite();
+}
+
+void presentPage() {
+  presentRegion(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+}
 
 // ==================================================
 // CLOCK
@@ -65,7 +86,6 @@ bool sleepMode = false;
 // JOYSTICK + SLEEP BUTTON
 // ==================================================
 
-
 // ==================================================
 // DISTANCE SENSOR
 // ==================================================
@@ -82,6 +102,14 @@ int lastDisplayedDistance = -999;
 // ==================================================
 
 bool soundEnabled = false;
+bool buzzerPlaying = false;
+
+void stopBuzzer() {
+  if (buzzerPlaying) {
+    noTone(BUZZER_PIN);
+    buzzerPlaying = false;
+  }
+}
 
 // ==================================================
 // SNAKE
@@ -107,6 +135,9 @@ enum Direction {
   RIGHT
 };
 
+bool isOpposite(Direction a, Direction b);
+void queueDirection(Direction newDirection);
+
 Direction snakeDirection = RIGHT;
 
 // Queue for upcoming turns
@@ -125,6 +156,13 @@ unsigned long snakeSpeed = 180;
 // JOYSTICK INPUT
 // ==================================================
 
+int8_t readJoystickAxis(int pin, int center) {
+  // Readings decrease to the right and increase upward.
+  const int span = max(center, 1);
+  const int value = (center - analogRead(pin)) * 127 / span;
+  return constrain(value, -127, 127);
+}
+
 int readJoystickDirection(int8_t x, int8_t y) {
   // 0 = neutral, 1 = right, 2 = left, 3 = up, 4 = down
   if (abs(x) < JOYSTICK_THRESHOLD && abs(y) < JOYSTICK_THRESHOLD) return 0;
@@ -133,14 +171,11 @@ int readJoystickDirection(int8_t x, int8_t y) {
 }
 
 void handleSnakeJoystick(int direction) {
-  if (!snakeStarted || snakeGameOver) return;
   if (direction == 1) queueDirection(RIGHT);
   if (direction == 2) queueDirection(LEFT);
   if (direction == 3) queueDirection(UP);
   if (direction == 4) queueDirection(DOWN);
 }
-
-
 
 void handleJoystickClick() {
   if (background == 3) {
@@ -150,8 +185,9 @@ void handleJoystickClick() {
 
   if (background == 4) {
     soundEnabled = !soundEnabled;
-    if (!soundEnabled) noTone(BUZZER_PIN);
+    if (!soundEnabled) stopBuzzer();
     updateSoundStatus();
+    presentRegion(15, 44, 98, 9);
     return;
   }
 
@@ -166,7 +202,7 @@ void handleJoystickClick() {
 }
 
 void handleJoystickDirection(int direction) {
-  if (background == 3) {
+  if (background == 3 && snakeStarted && !snakeGameOver) {
     handleSnakeJoystick(direction);
     return;
   }
@@ -353,13 +389,13 @@ void drawDistancePage() {
   updateSoundStatus();
 }
 
-void updateDistanceNumber() {
+bool updateDistanceNumber() {
 
   int currentDistance =
     (distanceCM < 0) ? -1 : (int)(distanceCM + 0.5);
 
   if (currentDistance == lastDisplayedDistance) {
-    return;
+    return false;
   }
 
   lastDisplayedDistance = currentDistance;
@@ -375,6 +411,7 @@ void updateDistanceNumber() {
   } else {
     display.print(currentDistance);
   }
+  return true;
 }
 
 // ==================================================
@@ -389,7 +426,7 @@ void stopDistanceSensor() {
 
   lastDisplayedDistance = -999;
 
-  noTone(BUZZER_PIN);
+  stopBuzzer();
 }
 
 void measureDistance() {
@@ -438,7 +475,7 @@ void updateBuzzer(unsigned long now) {
     sleepMode
   ) {
 
-    noTone(BUZZER_PIN);
+    stopBuzzer();
 
     smoothDistance = -1;
     lastFrequency = 0;
@@ -469,6 +506,7 @@ void updateBuzzer(unsigned long now) {
   if (abs(frequency - lastFrequency) >= 5) {
 
     tone(BUZZER_PIN, frequency);
+    buzzerPlaying = true;
 
     lastFrequency = frequency;
   }
@@ -619,9 +657,9 @@ void startSnake() {
 
   placeFood();
 
-  lastSnakeMove = millis();
-
   drawSnakeScreen();
+  presentPage();
+  lastSnakeMove = millis();
 }
 
 void drawSnakeMenu() {
@@ -756,6 +794,7 @@ void updateSnake(unsigned long now) {
     lastSnakeMove = now;
 
     moveSnake();
+    presentPage();
   }
 }
 
@@ -801,6 +840,7 @@ void showBackground() {
     drawDistancePage();
     updateDistanceNumber();
   }
+  presentPage();
 }
 
 // ==================================================
@@ -899,13 +939,14 @@ void enterSleepMode() {
 
   soundEnabled = false;
 
-  noTone(BUZZER_PIN);
+  stopBuzzer();
 
   if (background == 4) {
     stopDistanceSensor();
   }
 
   display.fillScreen(0x0000);
+  presentPage();
 }
 
 void wakeUp() {
@@ -949,6 +990,7 @@ void updateClock(unsigned long now) {
 
     if (background >= 0 && background <= 2 && !sleepMode) {
       drawClock();
+      presentRegion(0, 0, SCREEN_WIDTH, 25);
     }
   }
 }
@@ -968,20 +1010,18 @@ void setup() {
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, LOW);
 
+  pinMode(JOYSTICK_SELECT, INPUT_PULLUP);
+  joystickCenterX = analogRead(JOYSTICK_X);
+  joystickCenterY = analogRead(JOYSTICK_Y);
+
   SPI.begin(SCLK_PIN, -1, MOSI_PIN, CS_PIN);
-  display.begin();
-  display.setRotation(0);
+  lcd.begin(8000000);
+  lcd.setRotation(1);
+  lcd.fillScreen(ILI9341_BLACK);
 
-  // Modulino Joystick uses I2C. ESP32 default pins are set explicitly.
-  Wire.begin(JOYSTICK_SDA, JOYSTICK_SCL);
-  Modulino.begin();
-  joystickReady = joystick.begin();
-
-  if (joystickReady) {
-    joystick.setDeadZone(26);
-    Serial.println("Modulino Joystick ready");
-  } else {
-    Serial.println("WARNING: Modulino Joystick not detected");
+  if (!display.getBuffer()) {
+    Serial.println("Unable to allocate display buffer");
+    while (true) delay(1000);
   }
 
   randomSeed(analogRead(35));
@@ -994,6 +1034,7 @@ void setup() {
 // ==================================================
 
 void loop() {
+  delay(5);
   unsigned long now = millis();
 
   // The only physical button is GPIO32: press to sleep, press again to wake.
@@ -1014,35 +1055,34 @@ void loop() {
   }
 
   if (sleepMode) {
-    updateClock(now);
+    updateClock(millis());
     return;
   }
 
-  // Read joystick continuously; actions are triggered on direction changes.
-  if (joystickReady) {
-    joystick.update();
-    int8_t joyX = joystick.getX();
-    int8_t joyY = joystick.getY();
-    int direction = readJoystickDirection(joyX, joyY);
+  int8_t joyX = readJoystickAxis(JOYSTICK_X, joystickCenterX);
+  int8_t joyY = readJoystickAxis(JOYSTICK_Y, joystickCenterY);
+  int direction = readJoystickDirection(joyX, joyY);
 
-    if (direction != 0 && direction != lastJoystickDirection) {
-      handleJoystickDirection(direction);
-    }
-    lastJoystickDirection = direction;
-
-    bool pressed = (joystick.isPressed() == HIGH);
-    if (pressed && !joystickWasPressed) {
-      handleJoystickClick();
-    }
-    joystickWasPressed = pressed;
+  if (direction != 0 && direction != lastJoystickDirection) {
+    handleJoystickDirection(direction);
   }
+  lastJoystickDirection = direction;
 
+  bool pressed = digitalRead(JOYSTICK_SELECT) == LOW;
+  if (pressed && !joystickWasPressed) {
+    handleJoystickClick();
+  }
+  joystickWasPressed = pressed;
+
+  now = millis();
   updateClock(now);
 
   if (background == 4 && now - lastDistanceRead >= distanceInterval) {
     lastDistanceRead = now;
     measureDistance();
-    updateDistanceNumber();
+    if (updateDistanceNumber()) {
+      presentRegion(8, 50, 74, 30);
+    }
   }
 
   updateBuzzer(now);
