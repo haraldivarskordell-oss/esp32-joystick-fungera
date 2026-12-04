@@ -136,8 +136,8 @@ void handleSnakeJoystick(int direction) {
   if (!snakeStarted || snakeGameOver) return;
   if (direction == 1) queueDirection(RIGHT);
   if (direction == 2) queueDirection(LEFT);
-  if (direction == 3) queueDirection(UP);
-  if (direction == 4) queueDirection(DOWN);
+  if (direction == 3) queueDirection(DOWN);
+  if (direction == 4) queueDirection(UP);
 }
 
 
@@ -257,20 +257,17 @@ void drawSunset() {
 // CLOCK DISPLAY
 // ==================================================
 
-void drawClock() {
+void drawClock(bool clearStrip = false) {
+  if (clearStrip) {
+    display.fillRect(0, 0, 128, 25, 0x0000);
+  }
 
-  display.fillRect(0, 0, 128, 25, 0x0000);
-
-  display.setTextColor(0xFFFF);
+  display.setTextColor(0xFFFF, 0x0000);
   display.setTextSize(2);
 
   char timeText[9];
-
-  sprintf(
-    timeText,
-    "%02d:%02d:%02d",
-    hours, minutes, seconds
-  );
+  snprintf(timeText, sizeof(timeText), "%02d:%02d:%02d",
+           hours, minutes, seconds);
 
   display.setCursor(10, 5);
   display.print(timeText);
@@ -768,21 +765,21 @@ void showBackground() {
   if (background == 0) {
 
     drawSunrise();
-    drawClock();
+    drawClock(true);
 
     if (settingTime) drawSettingText();
 
   } else if (background == 1) {
 
     drawNight();
-    drawClock();
+    drawClock(true);
 
     if (settingTime) drawSettingText();
 
   } else if (background == 2) {
 
     drawSunset();
-    drawClock();
+    drawClock(true);
 
     if (settingTime) drawSettingText();
 
